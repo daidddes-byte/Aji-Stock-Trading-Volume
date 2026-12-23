@@ -1,0 +1,6 @@
+yfinance
+pandas
+requests
+openpyxl
+xlrd
+cryptography

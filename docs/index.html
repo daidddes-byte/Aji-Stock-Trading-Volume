@@ -1,0 +1,234 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>出来高急変シグナル</title>
+<style>
+  :root {
+    --bg: #f6f7f9; --card: #fff; --text: #1c2230; --muted: #667085; --line: #e3e6ec;
+    --up: #d92d20; --up-bg: #fdecea; --down: #12853f; --down-bg: #e6f5ec;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #12151b; --card: #1b2029; --text: #e8ebf1; --muted: #98a2b3; --line: #2c3340;
+      --up: #ff6b5e; --up-bg: #3a1d1c; --down: #4cc47a; --down-bg: #17301f;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+    font: 15px/1.5 system-ui, -apple-system, "Segoe UI", "Hiragino Sans", "Yu Gothic UI", Meiryo, sans-serif; }
+  main { max-width: 1000px; margin: 0 auto; padding: 16px 12px 48px; }
+  h1 { font-size: 20px; margin: 4px 0 2px; }
+  .meta { color: var(--muted); font-size: 13px; margin-bottom: 14px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 14px; margin-bottom: 14px; }
+  .params { display: flex; flex-wrap: wrap; gap: 14px 28px; align-items: center; }
+  .params label { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  input[type=number] { width: 84px; padding: 7px 8px; font: inherit; text-align: right;
+    color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; }
+  input[type=number]:disabled { opacity: .45; }
+  input[type=checkbox] { width: 18px; height: 18px; }
+  .summary { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 14px; }
+  .pill { border-radius: 999px; padding: 5px 14px; font-weight: 600; border: 1px solid var(--line); background: var(--card); }
+  .pill.up { color: var(--up); background: var(--up-bg); border-color: transparent; }
+  .pill.down { color: var(--down); background: var(--down-bg); border-color: transparent; }
+  .scroll { overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; white-space: nowrap; }
+  th, td { padding: 8px 10px; text-align: right; border-bottom: 1px solid var(--line); }
+  th { font-size: 12px; color: var(--muted); font-weight: 600; cursor: pointer; user-select: none; }
+  th.sorted::after { content: " ▼"; } th.sorted.asc::after { content: " ▲"; }
+  th:nth-child(-n+3), td:nth-child(-n+3) { text-align: left; }
+  td:nth-child(2) { white-space: normal; min-width: 9em; }
+  tr.up td { background: var(--up-bg); } tr.up .chg, tr.up .code { color: var(--up); font-weight: 700; }
+  tr.down td { background: var(--down-bg); } tr.down .chg, tr.down .code { color: var(--down); font-weight: 700; }
+  a { color: inherit; }
+  .empty { text-align: center; color: var(--muted); padding: 28px 0; }
+  .note { color: var(--muted); font-size: 12px; }
+  #lock form { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  #lock input { flex: 1; min-width: 12em; padding: 9px 10px; font: inherit;
+    color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; }
+  button { padding: 9px 18px; font: inherit; font-weight: 600; color: #fff; background: #2f6fed;
+    border: 0; border-radius: 6px; cursor: pointer; }
+  button.link { padding: 0; color: var(--muted); background: none; font-weight: 400; font-size: 12px; text-decoration: underline; }
+  #lockMsg { color: var(--up); font-size: 13px; margin-top: 8px; min-height: 1.2em; }
+</style>
+</head>
+<body>
+<main>
+  <h1>出来高急変シグナル</h1>
+  <div class="meta" id="meta">読み込み中…</div>
+
+  <div class="card" id="lock" hidden>
+    <form id="lockForm">
+      <input type="password" id="pw" placeholder="合言葉を入力" autocomplete="current-password" required>
+      <button type="submit">表示する</button>
+    </form>
+    <div id="lockMsg"></div>
+  </div>
+
+  <div id="app" hidden>
+  <div class="card params">
+    <label>出来高(開始1時間)が前日1日分の
+      <input type="number" id="volPct" min="0" step="5" value="50">% 以上
+    </label>
+    <label>
+      <input type="checkbox" id="pxOn"> 株価変動率が ±
+      <input type="number" id="pxPct" min="0" step="0.5" value="3">% 以上
+    </label>
+  </div>
+
+  <div class="summary">
+    <span class="pill" id="cntAll">該当 –</span>
+    <span class="pill up" id="cntUp">急騰 –</span>
+    <span class="pill down" id="cntDown">急落 –</span>
+  </div>
+
+  <div class="card scroll">
+    <table>
+      <thead><tr>
+        <th data-k="code">コード</th><th data-k="name">銘柄名</th><th data-k="market">市場</th>
+        <th data-k="ratio">出来高比</th><th data-k="chg">前日比</th><th data-k="price">株価</th>
+        <th data-k="v1">1時間出来高</th><th data-k="pv">前日出来高</th>
+      </tr></thead>
+      <tbody id="rows"></tbody>
+    </table>
+    <div class="empty" id="empty" hidden>条件に該当する銘柄はありません</div>
+  </div>
+
+  <p class="note">
+    赤=急騰(出来高急増かつ前日終値より上)、緑=急落(同・下)。
+    データは Yahoo Finance(非公式・約20分遅延)。前日または当日 9:00〜10:00 に約定のない銘柄は対象外。
+    投資判断はご自身の責任でお願いします。
+    <button class="link" id="forget" hidden>この端末の合言葉を消す</button>
+  </p>
+  </div>
+</main>
+
+<script>
+const $ = id => document.getElementById(id);
+const fmt = n => n.toLocaleString("ja-JP");
+let all = [], sortKey = "ratio", sortAsc = false;
+
+// パラメータはこの端末のブラウザに保存
+const saved = JSON.parse(localStorage.getItem("signalParams") || "{}");
+if (saved.volPct != null) $("volPct").value = saved.volPct;
+if (saved.pxPct != null) $("pxPct").value = saved.pxPct;
+$("pxOn").checked = !!saved.pxOn;
+
+function render() {
+  const volPct = parseFloat($("volPct").value) || 0;
+  const pxOn = $("pxOn").checked;
+  const pxPct = parseFloat($("pxPct").value) || 0;
+  $("pxPct").disabled = !pxOn;
+  localStorage.setItem("signalParams", JSON.stringify({ volPct, pxOn, pxPct }));
+
+  const hits = all.filter(r => r.ratio >= volPct && r.chg !== 0 && (!pxOn || Math.abs(r.chg) >= pxPct));
+  const dir = sortAsc ? 1 : -1;
+  hits.sort((a, b) => (a[sortKey] > b[sortKey] ? 1 : a[sortKey] < b[sortKey] ? -1 : 0) * dir);
+
+  const up = hits.filter(r => r.chg > 0).length;
+  $("cntAll").textContent = `該当 ${hits.length} 銘柄`;
+  $("cntUp").textContent = `急騰 ${up}`;
+  $("cntDown").textContent = `急落 ${hits.length - up}`;
+  $("empty").hidden = hits.length > 0;
+
+  const tbody = $("rows");
+  tbody.replaceChildren(...hits.map(r => {
+    const tr = document.createElement("tr");
+    tr.className = r.chg > 0 ? "up" : "down";
+    const cells = [
+      null, r.name, r.market,
+      fmt(Math.round(r.ratio)) + "%",
+      (r.chg > 0 ? "+" : "") + r.chg.toFixed(2) + "%",
+      fmt(r.price), fmt(r.v1), fmt(r.pv),
+    ];
+    cells.forEach((text, i) => {
+      const td = document.createElement("td");
+      if (i === 0) {
+        const a = document.createElement("a");
+        a.href = `https://finance.yahoo.co.jp/quote/${encodeURIComponent(r.code)}.T`;
+        a.target = "_blank"; a.rel = "noopener"; a.textContent = r.code;
+        td.className = "code"; td.append(a);
+      } else {
+        td.textContent = text;
+        if (i === 4) td.className = "chg";
+      }
+      tr.append(td);
+    });
+    return tr;
+  }));
+
+  document.querySelectorAll("th").forEach(th => {
+    th.classList.toggle("sorted", th.dataset.k === sortKey);
+    th.classList.toggle("asc", th.dataset.k === sortKey && sortAsc);
+  });
+}
+
+document.querySelectorAll("th").forEach(th => th.addEventListener("click", () => {
+  if (sortKey === th.dataset.k) sortAsc = !sortAsc;
+  else { sortKey = th.dataset.k; sortAsc = ["code", "name", "market"].includes(sortKey); }
+  render();
+}));
+["volPct", "pxOn", "pxPct"].forEach(id => $(id).addEventListener("input", render));
+
+function show(d) {
+  all = d.rows
+    .filter(([, , , pv, , pc]) => pv > 0 && pc > 0)
+    .map(([code, name, market, pv, v1, pc, price]) => ({
+      code, name, market, pv, v1, price,
+      ratio: v1 / pv * 100,
+      chg: (price / pc - 1) * 100,
+    }));
+  const partial = d.last_bar && d.last_bar < "09:55" ? `(${d.last_bar} までの途中経過)` : "";
+  $("meta").textContent =
+    `判定日 ${d.date} ${d.window.replace("-", "〜")}${partial} / 比較対象 ${d.prev_date} / ` +
+    `対象 ${fmt(all.length)} 銘柄 / 更新 ${d.generated_at}`;
+  $("lock").hidden = true;
+  $("app").hidden = false;
+  render();
+}
+
+// 合言葉から鍵を作って復号する(scan.py の encrypt と対)
+const unb64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
+async function decrypt(box, password) {
+  const base = await crypto.subtle.importKey("raw", new TextEncoder().encode(password), "PBKDF2", false, ["deriveKey"]);
+  const key = await crypto.subtle.deriveKey(
+    { name: "PBKDF2", hash: "SHA-256", salt: unb64(box.salt), iterations: box.iter },
+    base, { name: "AES-GCM", length: 256 }, false, ["decrypt"]);
+  const plain = await crypto.subtle.decrypt({ name: "AES-GCM", iv: unb64(box.iv) }, key, unb64(box.ct));
+  return JSON.parse(new TextDecoder().decode(plain));
+}
+
+let box = null;
+async function unlock(password, fromSaved) {
+  $("lockMsg").textContent = "";
+  try {
+    const d = await decrypt(box, password);
+    localStorage.setItem("signalPw", password);   // 次回からこの端末では入力不要
+    $("forget").hidden = false;
+    show(d);
+  } catch (e) {
+    localStorage.removeItem("signalPw");
+    $("lock").hidden = false;
+    $("meta").textContent = "閲覧には合言葉が必要です";
+    if (!fromSaved) $("lockMsg").textContent = "合言葉が違います";
+    $("pw").focus();
+  }
+}
+$("lockForm").addEventListener("submit", e => { e.preventDefault(); unlock($("pw").value, false); });
+$("forget").addEventListener("click", () => { localStorage.removeItem("signalPw"); location.reload(); });
+
+fetch("data.json?t=" + Date.now())
+  .then(r => { if (!r.ok) throw new Error(r.status); return r.json(); })
+  .then(d => {
+    if (!d.enc) return show(d);
+    box = d;
+    const savedPw = localStorage.getItem("signalPw");
+    if (savedPw) return unlock(savedPw, true);
+    $("lock").hidden = false;
+    $("meta").textContent = "閲覧には合言葉が必要です";
+  })
+  .catch(e => { $("meta").textContent = "データを読み込めませんでした: " + e.message; });
+</script>
+</body>
+</html>
