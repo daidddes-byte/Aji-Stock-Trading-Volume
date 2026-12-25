@@ -2,11 +2,12 @@ name: 出来高急変スキャン
 
 on:
   schedule:
-    # 平日 10:25 と 10:45 (日本時間) の2回。GitHubの定時実行は数十分遅れることがあるため、
-    # 片方が遅れても早い方で更新されるようにしている。時刻はUTC指定(日本時間 - 9時間)。
-    # Yahooのデータが約20分遅延のため、10:00までの出来高が揃う10:20より後に実行する。
-    - cron: "25 1 * * 1-5"
-    - cron: "45 1 * * 1-5"
+    # GitHubの定時実行はこの時間帯、実測で50分前後遅れる(12/24・12/25とも)。
+    # そこで早め(日本時間 9:20 と 9:50)に起動を予約し、ジョブの中で 10:22 まで待ってから
+    # スキャンする。遅れて起動した場合は待たずにすぐ実行する。時刻はUTC指定(日本時間 - 9時間)。
+    # 10:22 まで待つのは、Yahooのデータが約20分遅延で、10:00までの出来高が揃うのを待つため。
+    - cron: "20 0 * * 1-5"
+    - cron: "50 0 * * 1-5"
   workflow_dispatch:   # 手動実行ボタン
 
 permissions:
@@ -19,18 +20,40 @@ concurrency:
 jobs:
   scan:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
+      - name: 本日分が更新済みなら何もしない(定時実行のみ)
+        id: check
+        if: github.event_name == 'schedule'
+        run: |
+          today=$(TZ=Asia/Tokyo date +%F)
+          if git log -1 --format=%s -- docs/data.json | grep -q "scan: $today"; then
+            echo "本日分は更新済みのためスキップ"
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: 10:22(日本時間)まで待つ(定時実行のみ)
+        if: github.event_name == 'schedule' && steps.check.outputs.skip != 'true'
+        run: |
+          target=$(TZ=Asia/Tokyo date -d "10:22" +%s)
+          now=$(date +%s)
+          if [ "$now" -lt "$target" ]; then
+            echo "$((target - now)) 秒待機"
+            sleep $((target - now))
+          fi
       - uses: actions/setup-python@v5
+        if: steps.check.outputs.skip != 'true'
         with:
           python-version: "3.12"
           cache: pip
       - run: pip install -r requirements.txt
+        if: steps.check.outputs.skip != 'true'
       - run: python scan.py
+        if: steps.check.outputs.skip != 'true'
         env:
           SIGNAL_PASSWORD: ${{ secrets.SIGNAL_PASSWORD }}   # 閲覧用の合言葉(リポジトリのSecretsに登録)
       - name: 結果を保存
+        if: steps.check.outputs.skip != 'true'
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
